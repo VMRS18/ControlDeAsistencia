@@ -1,0 +1,40 @@
+// PROPUESTA de reglas de seguridad para Cloud Firestore (ControlDeAsistencia).
+// Probar primero con el emulador de Firebase antes de publicarlas en la consola.
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function perfil() {
+      return get(/databases/$(database)/documents/usuarios/$(request.auth.uid)).data;
+    }
+    function autenticado() { return request.auth != null; }
+    function esAdmin() { return autenticado() && perfil().rol == 'admin'; }
+    function estaActivo() { return autenticado() && perfil().get('activo', true) == true; }
+
+    match /empresa/{doc} {
+      allow read: if autenticado();
+      allow write: if esAdmin();
+    }
+
+    match /usuarios/{uid} {
+      allow read: if autenticado() && (request.auth.uid == uid || esAdmin());
+      // La cuenta recién creada solo puede crear su propio perfil y siempre como empleado.
+      allow create: if autenticado() && request.auth.uid == uid
+                    && request.resource.data.rol == 'empleado';
+      allow update: if esAdmin();
+      allow delete: if false; // baja lógica: nunca se borra el perfil
+    }
+
+    match /jornadas/{id} {
+      allow read: if autenticado() && (resource.data.empleado_id == request.auth.uid || esAdmin());
+      // La marca de entrada debe ser la hora del servidor.
+      allow create: if estaActivo()
+                    && request.resource.data.empleado_id == request.auth.uid
+                    && request.resource.data.ts_entrada == request.time;
+      allow update: if estaActivo() && resource.data.empleado_id == request.auth.uid
+                    && request.resource.data.diff(resource.data).affectedKeys()
+                       .hasOnly(['fecha', 'hora_entrada', 'estatus', 'ts_salida', 'hora_salida', 'fecha_salida']);
+      allow delete: if false; // el historial de la planilla se conserva
+    }
+  }
+}

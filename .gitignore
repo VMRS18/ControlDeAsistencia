@@ -13,3 +13,6 @@
 .externalNativeBuild
 .cxx
 local.properties
+
+# Configuración de Firebase: no versionar (ver README de calidad). En CI se genera desde un secreto.
+app/google-services.json

@@ -3,44 +3,43 @@ package com.example.controldeasistencia
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
 
+sealed class ResultadoLogin {
+    data class Exito(val destino: String) : ResultadoLogin()
+    object CuentaInactiva : ResultadoLogin()
+    object CredencialesInvalidas : ResultadoLogin()
+    object SinRol : ResultadoLogin()
+    object ErrorDeConexion : ResultadoLogin()
+}
+
 class AuthManager {
     private val auth = FirebaseAuth.getInstance()
     private val db = FirebaseFirestore.getInstance()
 
-    // Registrar nuevos empleados/admins
-    fun registrarUsuario(email: String, pass: String, rol: String, onResult: (Boolean) -> Unit) {
-        auth.createUserWithEmailAndPassword(email, pass)
-            .addOnCompleteListener { task ->
-                if (task.isSuccessful) {
-                    val uid = auth.currentUser?.uid ?: ""
-                    val datosUsuario = mapOf(
-                        "correo" to email,
-                        "rol" to rol
-                    )
-                    db.collection("usuarios").document(uid).set(datosUsuario)
-                        .addOnSuccessListener { onResult(true) }
-                        .addOnFailureListener { onResult(false) }
-                } else {
-                    onResult(false)
+    /** Inicia sesión, lee rol y estado; bloquea cuentas dadas de baja. */
+    fun iniciarSesion(email: String, pass: String, onResult: (ResultadoLogin) -> Unit) {
+        auth.signInWithEmailAndPassword(email.trim(), pass)
+            .addOnSuccessListener { resultado ->
+                val uid = resultado.user?.uid
+                if (uid == null) {
+                    onResult(ResultadoLogin.CredencialesInvalidas)
+                    return@addOnSuccessListener
                 }
+                db.collection("usuarios").document(uid).get()
+                    .addOnSuccessListener { doc ->
+                        val activo = doc.exists() && doc.getBoolean("activo") != false
+                        val destino = AsistenciaReglas.destinoPorRol(doc.getString("rol"), activo)
+                        when {
+                            !activo -> { auth.signOut(); onResult(ResultadoLogin.CuentaInactiva) }
+                            destino == null -> { auth.signOut(); onResult(ResultadoLogin.SinRol) }
+                            else -> onResult(ResultadoLogin.Exito(destino))
+                        }
+                    }
+                    .addOnFailureListener { auth.signOut(); onResult(ResultadoLogin.ErrorDeConexion) }
             }
+            .addOnFailureListener { onResult(ResultadoLogin.CredencialesInvalidas) }
     }
 
-    // Iniciar sesión y obtener el rol para saber qué pantalla mostrar
-    fun iniciarSesion(email: String, pass: String, onResult: (String?) -> Unit) {
-        auth.signInWithEmailAndPassword(email, pass)
-            .addOnCompleteListener { task ->
-                if (task.isSuccessful) {
-                    val uid = auth.currentUser?.uid ?: ""
-                    db.collection("usuarios").document(uid).get()
-                        .addOnSuccessListener { document ->
-                            val rol = document.getString("rol")
-                            onResult(rol)
-                        }
-                        .addOnFailureListener { onResult(null) }
-                } else {
-                    onResult(null)
-                }
-            }
-    }
+    fun cerrarSesion() = auth.signOut()
+
+    fun uidActual(): String = auth.currentUser?.uid ?: ""
 }
